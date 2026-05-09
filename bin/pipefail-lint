@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# pipefail-lint: scan shell scripts for tee/pipe/script/logger usage without `set -o pipefail`
+#
+# Exit codes:
+#   0 = clean (no violations)
+#   1 = violations found
+#   2 = usage error
+#
+# Why this exists: bash pipelines like `cmd | tee log.txt` silently mask
+# `cmd`'s exit code unless `set -o pipefail` is set. Chains that depend on
+# exit-code propagation for halt semantics break in surprising ways.
+# This lint catches the common violations before they ship.
+
+set -euo pipefail
+
+usage() {
+    cat <<EOF
+usage: pipefail-lint [path...]
+
+Scan one or more paths for shell scripts that use tee/pipe/script/logger
+without \`set -o pipefail\`. If no paths are given, scans the current
+working directory recursively.
+
+Options:
+  -h, --help    Show this help.
+  --quiet       Suppress per-file output. Print only summary.
+EOF
+}
+
+QUIET=0
+PATHS=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --quiet) QUIET=1; shift ;;
+        --) shift; while [[ $# -gt 0 ]]; do PATHS+=("$1"); shift; done ;;
+        -*) echo "unknown flag: $1" >&2; usage >&2; exit 2 ;;
+        *) PATHS+=("$1"); shift ;;
+    esac
+done
+
+if [[ ${#PATHS[@]} -eq 0 ]]; then
+    PATHS=(".")
+fi
+
+violations=0
+files_scanned=0
+
+for root in "${PATHS[@]}"; do
+    while IFS= read -r -d '' f; do
+        files_scanned=$((files_scanned + 1))
+        first_line=$(head -1 "$f" 2>/dev/null || true)
+        if [[ ! "$first_line" =~ ^#! ]]; then
+            continue
+        fi
+        if [[ ! "$first_line" =~ (bash|sh|zsh) ]]; then
+            continue
+        fi
+
+        uses_pipe_pattern=$(grep -E -n '(\| *(tee|logger|script)( |$)|^[^#]*\|[^|]*\|[^|]*\|)' "$f" || true)
+        if [[ -z "$uses_pipe_pattern" ]]; then
+            continue
+        fi
+
+        has_pipefail=$(grep -E -n 'set -o pipefail|set -[A-Za-z]*o[A-Za-z]* pipefail|set -euo pipefail' "$f" || true)
+        if [[ -n "$has_pipefail" ]]; then
+            continue
+        fi
+
+        violations=$((violations + 1))
+        if [[ $QUIET -eq 0 ]]; then
+            echo "VIOLATION: $f"
+            echo "  uses pipe-with-tee/logger/script but does not 'set -o pipefail':"
+            echo "$uses_pipe_pattern" | sed 's/^/    /'
+        fi
+    done < <(find "$root" -type f \( -name '*.sh' -o -name '*.bash' -o -name '*.zsh' \) -print0)
+done
+
+echo
+echo "scanned: $files_scanned files"
+echo "violations: $violations"
+
+if [[ $violations -gt 0 ]]; then
+    exit 1
+fi
+exit 0

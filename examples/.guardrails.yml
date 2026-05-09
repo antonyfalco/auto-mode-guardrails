@@ -1,0 +1,57 @@
+# Example .guardrails.yml — copy to your project root and edit.
+#
+# Declared invariants are checked by `guardrails preflight` before any
+# autonomous chain launches. Any FAIL refuses the launch.
+
+version: 1
+
+# Filesystem invariants. Each entry is one check.
+filesystem:
+  - name: gong-transcripts-staged
+    description: At least 50 transcript files exist under inbox/.
+    path: inbox/
+    file_count_min: 50
+    severity: fail
+
+  - name: transcripts-have-frontmatter
+    description: Every transcript file under inbox/ has a YAML frontmatter block with `customer` and `date` keys.
+    path: inbox/
+    glob: "*.md"
+    frontmatter_required: [customer, date]
+    severity: fail
+
+  - name: schema-file-present
+    description: schema.yml exists at repo root.
+    path: schema.yml
+    must_exist: true
+    severity: fail
+
+# MCP-auth invariants. Each entry asserts a named MCP server responds.
+mcp_auth:
+  - name: slack
+    severity: warn
+
+  - name: atlassian
+    severity: fail
+
+# Tool-availability invariants.
+tools:
+  - name: gh
+    severity: fail
+  - name: jq
+    severity: fail
+  - name: rg
+    severity: warn
+
+# Operator-declared invariants. Each entry is a shell expression.
+# Non-zero exit is FAIL (or WARN per severity).
+shell:
+  - name: no-uncommitted-changes
+    description: Working tree is clean before launching the chain.
+    command: "test -z \"$(git status --porcelain)\""
+    severity: warn
+
+  - name: env-var-set
+    description: PODIUM_OUTPUTS is set and points to a real directory.
+    command: "test -d \"${PODIUM_OUTPUTS:-/nonexistent}\""
+    severity: fail
